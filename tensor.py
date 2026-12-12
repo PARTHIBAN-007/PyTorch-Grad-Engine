@@ -1,7 +1,6 @@
 import numpy as np
 import weakref
 
-
 class Tensor:
     _build_graph = True
 
@@ -320,6 +319,295 @@ class Tensor:
             out._add_parents(self,val)
 
         return out
+
+    ########################
+    ### UNARY OPERATIONS ###
+    ########################
+
+    def __pow__(self,exponent):
+        out = self.data ** exponent
+
+        def _pow_backward(input_grad):
+            self_grad = input_grad * (exponent * self.data**(exponent-1))
+
+            if self.grad is None:
+                self.grad = self_grad
+            else:
+                self.grad += self_grad
+            self_grad = None
+
+        requires_grad = self.requires_grad and Tensor.build_graph_enabled()
+
+        out = Tensor(out,
+                     requires_grad= requires_grad,
+                     grad_fn= _pow_backward if requires_grad else None,
+                     grad_fn_name= "<PowBackward>" if requires_grad else None)
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
+    def exp(self):
+        out = np.exp(self.data)
+
+        def _exp_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad * out
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and Tensor.build_graph_enabled()
+
+        out = Tensor(
+            out,
+            requires_grad= requires_grad,
+            grad_fn= _exp_backward if requires_grad else None,
+            grad_fn_name= "<ExpBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def log(self):
+        out = np.log(self.data)
+
+        def _log_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad * ( 1 / self.data)
+
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad = self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out,
+            requires_grad= requires_grad,
+            grad_fn= _log_backward if requires_grad else None,
+            grad_fn_name= "<LogBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def abs(self):
+        out = np.abs(self.data)
+
+        def _abs_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad * np.sign(self.data)
+
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out,
+            requires_grad= requires_grad,
+            grad_fn= _abs_backward if requires_grad else None,
+            grad_fn_name= "<AbsBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
+    def clamp(self,min_value = None, max_val = None):
+        out = np.clip(self.data,min_value,max_val)
+
+        def _clamp_backward(input_grad):
+            if self.requires_grad:
+                mask = (self.data >= (min_value if min_value is not None else -np.inf)) & \
+                (self.data <= (max_val if max_val is not None else np.inf))
+                self_grad = input_grad * mask
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(out,
+                     requires_grad= requires_grad,
+                     grad_fn= _clamp_backward if requires_grad else None,
+                     grad_fn_name= "<ClampBackward>" if requires_grad else None)
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
     
+    def sqrt(self):
+        if (self<0).any():
+            RuntimeWarning("sqrt Operation received negative values, which will produce Nan")
+
+        out = np.sqrt(self.data)
+
+        def _sqrt_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad * (1/ (2 * np.sqrt(self.data)))
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out,
+            requires_grad= requires_grad,
+            grad_fn= _sqrt_backward if requires_grad else None,
+            grad_fn_name= "<SqrtBackward>" if requires_grad else None
+        )
+
+        print(self)
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def sin(self):
+        out = np.sin(self.data)
+
+        def _sin_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad * np.cos(self.data)
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out,
+            requires_grad= requires_grad,
+            grad_fn= _sin_backward if requires_grad else None,
+            grad_fn_name= "<SinBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def cos(self):
+        out = np.cos(self.data)
+
+        def _cos_backward(input_grad):
+            self_grad = input_grad * (-np.sin(self.data))
+            if self.grad is None:
+                self.grad = self_grad
+            else:
+                self.grad = self_grad
+            self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out,
+            requires_grad= requires_grad,
+            grad_fn= _cos_backward if requires_grad else None,
+            grad_fn_name= "<CosBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
+    def tan(self):
+        out = np.tan(self.data)
+
+        def _tan_backward(input_grad):
+            self_grad = input_grad * ( 1 / np.cos(self.data)**2)
+
+            if self.grad is None:
+                self.grad = self_grad
+            else:
+                self.grad += self_grad
+
+            self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out,
+            requires_grad= requires_grad,
+            grad_fn= _tan_backward if requires_grad else None,
+            grad_fn_name= "<TanBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    #######################
+    ### COMPARISION OPS ###
+    #######################
+
+    def _compare(self,other,op):
+        if isinstance(other,Tensor):
+            other_data = other.data
+        else:
+            other_data = other
+
+        return Tensor(op(self.data,other_data),requires_grad=False)
+
+    def __eq__(self,other):
+        return self._compare(other, lambda a, b: a == b)
+
+    def __ne__(self, other):
+        return self._compare(other, lambda a, b: a != b)
+
+    def __lt__(self,other):
+        return self._compare(other, lambda a, b : a < b)
+
+    def __le__(self,other):
+            return self._compare(other, lambda a, b : a <= b)
+
+    def __gt__(self,other):
+            return self._compare(other, lambda a, b : a > b)
+
+    def __ge__(self,other):
+            return self._compare(other, lambda a, b : a >= b)
+
+    def any(self):
+        return np.any(self.data)
+
+
+    
+
+
+
+    
+
+    
+
+    
+
+
+
+
+    
+
+
 
     
