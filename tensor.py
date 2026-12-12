@@ -592,22 +592,192 @@ class Tensor:
     def any(self):
         return np.any(self.data)
 
+    #######################################
+    ### RESHAPING OPERATIONS ###
+    #######################################
 
     
+    def transpose(self,dim1,dim2):
+        out_data = self.data.swapaxes(dim1,dim2)
 
+        def _transpose_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad.swapaxes(dim1,dim2)
 
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _transpose_backward if requires_grad else None,
+            grad_fn_name= "<TransposeBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def permute(self,*dims):
+        out_data = np.transpose(self.data,axes = dims)
+
+        def _permute_backward(input_grad):
+            if self.requires_grad:
+                inv_dims = np.argsort(dims)
+                self_grad = np.transpose(input_grad, axes = inv_dims)
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad = self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _permute_backward if requires_grad else None,
+            grad_fn_name= "<PermuteBackward>" if requires_grad else None
+        )
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def reshape(self,*shape):
+        out_data = self.data.reshape(*shape)
+
+        def _reshape_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad.reshape(self.data.shape)
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _reshape_backward if requires_grad else None,
+            grad_fn_name= "<ReshapeBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def flatten(self,start_dim=0,end_dim=1):
+        if end_dim < 0:
+            end_dim = self.data.ndim + end_dim
+        if start_dim<0:
+            start_dim = self.data.ndim  + start_dim
+
+        if start_dim == 0 and end_dim == self.data.ndim -1:
+            new_shape = (-1,)
+        else:
+            new_shape = (
+                self.data.shape[:start_dim] +
+                (int(np.prod(self.data.shape[start_dim:end_dim+1])),) + 
+                self.data.shape[end_dim+1:]
+            )
+
+        out_data = self.data.reshape(new_shape)
+
+        def _flatten_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad.reshape(self.data.shape)
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _flatten_backward if requires_grad else None,
+            grad_fn_name= "<FlattenBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
 
     
+    def unsqueeze(self, dim=0):
+        out_data = np.expand_dims(self.data , axis = dim)
 
-    
+        def _unsqueeze_backward(input_grad):
+            if self.requires_grad:
+                grad = input_grad.sum(axis = dim)
+                if self.grad is None:
+                    self.grad = grad
+                else:
+                    self.grad += grad
+                grad = None
 
-    
+        requires_grad = self.requires_grad and self.build_graph_enabled()
 
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _unsqueeze_backward if requires_grad else None,
+            grad_fn_name= "<UnsqueezeBackward>" if requires_grad else None
+        )   
+        if requires_grad:
+            out._add_parents(self)
 
+        return out
 
+    def squeeze(self,dim=None):
+        shape = list(self.shape)
 
-    
+        if dim is None:
+            out_shape = [s for s in shape if s!=1]
+        else:
+            if shape[dim]!=1:
+                raise ValueError(f"cannot squeeze dimension {dim} of size {shape[dim]}")
+            out_shape = shape[:dim] + shape[dim+1:]
 
+        out_data = self.data.reshape(out_shape)
 
+        def _squeeze_backward(input_grad):
+            if self.requires_grad:
+                if dim is None:
+                    grad = input_grad.reshape(shape)
+                else:
+                    grad = np.expand_dims(input_grad,axis = dim)
+
+                if self.grad is None:
+                    self.grad = grad
+                else:
+                    self.grad = grad
+
+                grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _squeeze_backward if requires_grad else None,
+            grad_fn_name= "<SqueezeBackward" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
 
     
