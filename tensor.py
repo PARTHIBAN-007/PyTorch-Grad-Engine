@@ -1,0 +1,325 @@
+import numpy as np
+import weakref
+
+
+class Tensor:
+    _build_graph = True
+
+    def __init__(self,
+                 data,
+                 requires_grad = False,
+                 grad_fn = None,
+                 grad_fn_name = None,
+                 dtype = None):
+        self._data = np.array(data,dtype=dtype)
+
+        self.requires_grad = requires_grad
+        self.grad_fn = grad_fn
+        self.grad_fn_name = grad_fn_name
+        self.grad = None
+        self._is_leaf = self.requires_grad and self.grad_fn is None
+        self._parents = ()
+    
+    @property
+    def data(self):
+        return self._data
+
+    @data.setter
+    def data(self,value):
+        self._data = np.array(value)
+        return self
+
+    @property
+    def dtype(self):
+        return self._data.dtype
+
+    @property
+    def shape(self):
+        return self._data.shape
+
+    @property
+    def ndim(self):
+        return len(self._data.shape)
+
+    def __repr__(self):
+        data = self._data
+        data_str = np.array2string(
+            data,
+            separator = " ",
+            precision = 5,
+            floatmode = "fixed",
+            max_line_width = 80
+        )
+
+        lines = data_str.split("\n")
+        if len(lines) > 1:
+            indent = " " * len("tensor(")
+            data_str = lines[0] + "\n" + "\n".join(indent + line for line in lines[1:])
+
+        grad_info = ""
+        if getattr(self,"requires_grad", False):
+            if getattr(self,"grad_fn", None) is not None:
+                grad_info = f", grad_fn={self.grad_fn_name}"
+            else:
+                grad_info = ", requires_grad=True"
+
+
+        return f"tensor({data_str}{grad_info})"
+
+    @classmethod
+    def build_graph_enabled(cls):
+        return cls._build_graph
+
+    @staticmethod
+    def _check_broadcast(a,b):
+        if (len(a.shape)!=len(b.shape)) and (a.requires_grad and b.requires_grad):
+            raise ValueError(f"Incompatible Operation between {a.shape} and {b.shape}")
+        
+
+    def _broadcast_grad_accumulate(self,x_shape,x_grad):
+        grad_shape = x_grad.shape
+        assert len(x_shape) == len(grad_shape) , "Gradient and tensor must be the same length! only different by broadcasting"
+
+        sum_axes = [idx for idx,(x_dim,grad_dim) in enumerate(zip(x_shape,grad_shape)) if x_dim==1 and grad_dim!=1]
+
+        if sum_axes:
+            x_grad = np.sum(x_grad,axis = tuple(sum_axes),keepdims= True)
+
+        return x_grad
+
+    def _add_parents(self,*parents):
+        if not isinstance(parents,(list,tuple)):
+            parents = (parents)
+        self._parents = self._parents + tuple(weakref.ref(p) for p in parents if p is not None)
+    
+
+    def __add__(self,val):
+        if isinstance(val,Tensor):
+            self._check_broadcast(self,val)
+
+            val_data = val.data
+            val_requires_grad = val.requires_grad
+            val_shape = val.shape
+
+        else:
+            val_data = np.array(val,dtype = self.dtype)
+            val_requires_grad = False
+            val_shape = None
+
+        output = np.add(self.data,val_data)
+
+        def _add_backward(input_grad):
+            if self.requires_grad:
+                self_grad = self._broadcast_grad_accumulate(self.shape,input_grad)
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+
+                self_grad = None
+
+            if val_requires_grad:
+                val_grad = self._broadcast_grad_accumulate(val_shape,input_grad)
+                if val.grad is None:
+                    val.grad = val_grad
+                else:
+                    val.grad += val_grad
+
+                val_grad = None
+
+        requires_grad = self.requires_grad or val_requires_grad
+        output = Tensor(output,
+                        requires_grad = requires_grad,
+                        grad_fn = _add_backward if requires_grad else None,
+                        grad_fn_name = "<AddBackward>" if requires_grad else None,)
+
+        if requires_grad:
+            output._add_parents(self,val if isinstance(val,Tensor) else None)
+
+        return output
+
+    def __radd__(self,val):
+        return self + val
+
+    def __sub__(self,val):
+        if isinstance(val,Tensor):
+            self._check_broadcast(self,val)
+            val_data = val.data
+            val_requires_grad = val.requires_grad
+            val_shape = val.shape
+        else:
+            val_data = np.array(val,dtype = self.dtype)
+            val_requires_grad = False
+            val_shape = None
+
+        out = np.subtract(self.data,val_data)
+
+        def _sub_backward(input_grad):
+            if self.requires_grad:
+                self_grad = self._broadcast_grad_accumulate(self.shape,input_grad)
+
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+
+                self_grad = None
+
+            if val_requires_grad:
+                val_grad = self._broadcast_grad_accumulate(val_shape,-input_grad)
+
+                if val.grad is None:
+                    val.grad = val_grad
+                else:
+                    val.grad += val_grad
+
+                val_grad = None
+
+        requires_grad = (self.requires_grad or val_requires_grad)
+
+        out = Tensor(out,
+                        requires_grad= requires_grad,
+                        grad_fn = _sub_backward if requires_grad else None,
+                        grad_fn_name = "<SubBackward>" if requires_grad else None)
+
+        if requires_grad:
+            out._add_parents(self,val if isinstance(val,Tensor) else None)
+
+        return out    
+
+    def __rsub__(self,val):
+        return -1 * self + val   
+
+    def __mul__(self,val):
+        if isinstance(val,Tensor):
+            self._check_broadcast(self,val)
+            val_data = val.data
+            val_requires_grad = val.requires_grad
+            val_shape = val.shape
+        else:
+            val_data = np.array(val,dtype = self.dtype)
+            val_requires_grad = False
+            val_shape = None
+
+        out = np.multiply(self.data , val_data)
+
+        def _mul_backward(input_grad):
+            if self.requires_grad:
+                self_grad = self._broadcast_grad_accumulate(self.shape,input_grad * val_data)
+
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+
+                self_grad = None
+
+            if val_requires_grad:
+                val_grad = self._broadcast_grad_accumulate(val_shape,input_grad * self.data)
+
+                if val.grad is None:
+                    val.grad = val_grad
+                else:
+                    val.grad += val_grad
+
+                val_grad = None
+
+        requires_grad = self.requires_grad or val.requires_grad
+
+        out = Tensor(out,
+                     requires_grad = requires_grad,
+                     grad_fn = _mul_backward if requires_grad else None,
+                     grad_fn_name = "<MulBackward>" if requires_grad else None)    
+
+        if requires_grad:
+            out._add_parents(self,val if isinstance(val,Tensor) else None)
+
+        return out
+
+    def __rmul__(self,val):
+        return self * val
+
+    def __truediv__(self,val):
+        if isinstance(val,Tensor):
+            self._check_broadcast(self,val)
+            val_data = val.data
+            val_requires_grad = val.requires_grad
+            val_shape = val.shape
+        else:
+            val_data = np.array(val,dtype = self.dtype)
+            val_requires_grad = False
+            val_shape = None
+
+        out = self.data / val_data
+
+        def _div_backward(input_grad):
+            if self.requires_grad:
+                self_grad = input_grad / val_data
+                self_grad = self._broadcast_grad_accumulate(self.shape,input_grad / val_data)
+
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+
+                self_grad = None
+
+            if val_requires_grad:
+                val_grad = input_grad  * -1 * (self.data / (val_data ** 2))
+                val_grad = self._broadcast_grad_accumulate(val_shape,-input_grad * (self.data / (val_data ** 2)))
+
+                if val.grad is None:
+                    val.grad = val_grad
+                else:
+                    val.grad += val_grad
+
+                val_grad = None
+
+        requires_grad = self.requires_grad or val.requires_grad
+
+        out = Tensor(out,
+                     requires_grad = requires_grad,
+                     grad_fn = _div_backward if requires_grad else None,
+                     grad_fn_name = "<DivBackward>" if requires_grad else None)    
+
+        if requires_grad:
+            out._add_parents(self,val if isinstance(val,Tensor) else None)
+
+        return out
+
+    def __rtruediv__(self,val):
+        return Tensor(val) / self
+
+    def __matmul__(self,val):
+        output_data = np.matmul(self.data,val.data)
+
+        def _matmul_backward(input_grad):
+            if self.requires_grad:
+                self_grad = np.matmul(input_grad,val.data.T)
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+            if val.requires_grad:
+                val_grad = np.matmul(self.data.T,input_grad)
+                if val.grad is None:
+                    val.grad = val_grad
+                else:
+                    val.grad += val_grad
+                val_grad = None
+
+        requires_grad = self.requires_grad or val.requires_grad
+        out = Tensor(output_data,
+                     requires_grad = requires_grad,
+                     grad_fn = _matmul_backward if requires_grad else None,
+                     grad_fn_name = "<MatMulBackward>" if requires_grad else None)    
+
+        if requires_grad:
+            out._add_parents(self,val)
+
+        return out
+    
+
+    
