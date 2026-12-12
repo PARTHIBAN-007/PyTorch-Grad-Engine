@@ -780,4 +780,194 @@ class Tensor:
             out._add_parents(self)
         return out
 
+    ############################
+    ### REDUCTION OPERATIONS ###
+    ############################
+    def sum(self, dim = None, keepdims = False):
+        out_data = self.data.sum(axis = dim, keepdims=keepdims)
+
+        def _sum_backward(input_grad):
+            if self.requires_grad:
+                self_grad = np.broadcast_to(input_grad,self.shape)
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.graad += self_grad
+
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _sum_backward() if requires_grad else None,
+            grad_fn_name= "<SumBackward>" if requires_grad else None
+        )
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
+    def cumsum(self,dim=None):
+        out_data = self.data.cumsum(axis=dim)
+
+        def _cumsum_backward(input_grad):
+            if self.requires_grad:
+                grad_reversed = np.flip(input_grad,axis = dim)
+                grad_input = np.cumsum(grad_reversed,axis = dim)
+                grad_input = np.flip(grad_input, axis = dim)
+
+                if self.grad is None:
+                    self.grad = grad_input
+                else:
+                    self.grad += grad_input
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _cumsum_backward if requires_grad else None,
+            grad_fn_name= "<CumsumBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
+    def mean(self, dim = None, keepdims = False):
+        if dim is None:
+            dim = tuple(range(len(self.shape)))
+
+        out_data = self.data.mean(axis = dim, keepdims = keepdims)
+
+        def _mean_backward(input_grad):
+            if self.requires_grad:
+                dims = dim if isinstance(dim,tuple) else (dim,)
+                num_vals_averaged = np.prod([self.shape[d] for d in dims])
+
+                self_grad = np.broadcast_to(input_grad,self.shape) / num_vals_averaged
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _mean_backward if requires_grad else None,
+            grad_fn_name= "<MeanBackward>" if requires_grad else None
+        )    
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def var(self,dim = None, keepdims = False):
+        if dim is None:
+            dim = list(range(len(self.shape)))
+
+        mean_vals = self.data.mean(axis=dim,keepdims =  keepdims)
+        var_vals = ((self.data-mean_vals) ** 2).mean(axis =dim,keepdims=keepdims)
+
+        def _var_backward(input_grad):
+            if self.requires_grad:
+                input_grad_broadcast = np.broadcast_to(input_grad,self.shape)
+
+                dims = dim if issubclass(dim,tuple) else (dim,)
+                num_vals_reduces = np.prod([self.shape[d] for d in dims])
+
+                centered = self.data - mean_vals
+                self_grad = 2.0 * centered * input_grad_broadcast
+
+                if self.grad is None:
+                    self.grad = self_grad
+                else:
+                    self.grad += self_grad
+                self_grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            var_vals,
+            requires_grad= requires_grad,
+            grad_fn= _var_backward if requires_grad else None,
+            grad_fn_name= "<VarBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def max(self,dim = None, keepdims = False):
+        if dim is None:
+            dim = list(range(len(self.shape)))
+
+        out_data = self.data.max(axis=dim,keepdims = keepdims)
+
+        def _max_backward(input_grad):
+            if self.requires_grad:
+                grad = np.zeros_like(self.data,dtype = self.data.dtype)
+
+            if dim is not None and not keepdims:
+                input_grad = np.expand_dims(input_grad,dim)
+
+            input_grad = input_grad * np.ones_like(self.data,dtype = self.data.dtype)
+
+            mask = (self.data == (out_data if keepdims else np.expand_dims(out_data,dim)))
+            grad += input_grad * mask
+
+            if self.grad is None:
+                self.grad = grad
+            else:
+                self.grad += grad
+
+            grad = None
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _max_backward if requires_grad else None,
+            grad_fn_name= "<MaxBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
+    def argmax(self,dim=-1):
+        out_data = self.data.argmax(axis=dim)
+
+        def _argmax_backward(input_grad):
+            return np.zeros_like(self.data,dtype = self.data.dtype)
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _argmax_backward if requires_grad else None,
+            grad_fn_name= "<ArgmaxBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
     
+        
+        
+
+            
+
+
+
+
+
