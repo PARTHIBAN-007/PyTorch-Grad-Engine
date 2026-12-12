@@ -961,6 +961,126 @@ class Tensor:
             out._add_parents(self)
         return out
 
+    ###########
+    ### OPS ###
+    ###########
+
+    def masked_fill(self,mask,value):
+        out_data = np.where(mask.data,value,self.data)
+
+        def _masked_fill_backward(input_grad):
+            if self.requires_grad:
+                grad = np.where(mask.data,0,input_grad)
+                if self.grad is None:
+                    self.grad = grad
+                else:
+                    self.grad += grad
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn= _masked_fill_backward if requires_grad else None,
+            grad_fn_name= "<MaskedFillBackward>" if requires_grad else None
+        )
+        if requires_grad:
+            out._add_parents(self)
+        return out
+
+    def sort(self,dim=-1,descending = False):
+        sorted_indices = np.argsort(self.data,axis = dim)
+        if descending:
+            sorted_indices = np.flip(self.sort,axis = dim)
+
+        out_data = np.take_along_axis(self.data,sorted_indices,axis = dim)
+
+        def _sort_backward(input_grad):
+            inv_indices = np.argsort(sorted_indices, axis = dim)
+            input_grad = np.take_along_axis(input_grad, inv_indices, axis = dim)
+            if self.grad is None:
+                self.grad = input_grad
+            else:
+                self.grad += input_grad
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+
+        out = Tensor(
+            out_data,
+            requires_grad= requires_grad,
+            grad_fn = _sort_backward if requires_grad else None,
+            grad_fn_name= "<SortBackward>" if requires_grad else None
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        indices_tensor = Tensor(sorted_indices, requires_grad= False)
+        return indices_tensor
+
+    def argsort(self,dim = -1, descending = False):
+        sorted_indices = np.argsort(self.data,axis = dim)
+        if descending:
+            sorted_indices = np.flip(self.data,axis = dim)
+
+        def _argsort_backward(input_grad):
+            return np.zeros_like(self.data,dtype = self.data.dtype)
+
+        requires_grad = self.requires_grad and self.build_graph_enabled()
+        out = Tensor(
+            sorted_indices,
+            requires_grad= requires_grad,
+            grad_fn = _argsort_backward if requires_grad else None,
+            grad_fn_name= "<ArgsortBackward>" if requires_grad else None,
+            dtype = "int32"
+        )
+
+        if requires_grad:
+            out._add_parents(self)
+
+        return out
+
+    def item(self):
+        if self.data.size !=1:
+            raise ValueError("Only One element tensors can be converted to a Python Scalar")
+        return self.data.flatten()[0].item()
+
+    def astype(self,dtype,copy = False):
+        self.data = self.data.astype(dtype,copy = copy)
+        return self
+
+    def contiguous(self):
+        self.data = np.ascontiguousarray(self.data,dtype = self.data.dtype)
+        return self
+
+    def detach(self):
+        detached = Tensor(
+            self.data,
+            requires_grad= False,
+            grad_fn = None,
+            grad_fn_name= None
+        )
+        return detached
+
+    def clone(self):
+        clone = Tensor(
+            self.data.copy(),
+            requires_grad= self.requires_grad,
+            grad_fn= self.grad_fn,
+            grad_fn_name= self.grad_fn_name,
+        )
+        return clone
+
+    def __len__(self):
+        return self.shape[0]
+
+
+    ######################
+    ### TENSOR FACTORY ###
+    ######################
+    
+    
+
+    
     
         
         
